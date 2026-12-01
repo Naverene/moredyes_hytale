@@ -32,7 +32,7 @@ Slabs draw Hytale's half block model, which doesn't take a tint for certain, so 
 
 ## Building
 
-CI builds the pack on every push and pull request, checks it with `tools/check_pack.py`, and attaches the zip to the run. Pushes to `main` update the Development build release, and pushing a tag like `v0.3.0` publishes a release and uploads it to [CurseForge](https://www.curseforge.com/hytale) project 1725010 (the tag sets the pack version, and the repo needs the `CURSEFORGE_TOKEN` secret). A release drafted on GitHub for the tag works too; CI attaches the zip to it.
+CI builds the pack on every push and pull request, checks it with `tools/check_pack.py`, and attaches the zip to the run. Pushes to `main` update the Development build release. Pushing a tag like `v0.3.0` (the tag sets the pack version) makes a **draft** release with the zip, only if the build and the check pass. Publishing that draft on GitHub uploads the zip to [CurseForge](https://www.curseforge.com/hytale) project 1725010 (the repo needs the `CURSEFORGE_TOKEN` secret). A release made and published on GitHub in one go is turned back into a draft until its zip is built; publish it again once the zip is there.
 
 The pack isn't committed; build it locally with:
 

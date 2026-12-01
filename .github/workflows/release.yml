@@ -1,0 +1,87 @@
+# Uploads a release's zip to CurseForge (Hytale project 1725010) when the release is published.
+#
+# A version tag such as v0.4.0 makes a draft release with the zip (build.yml), only when the build and the
+# pack check pass. Publishing that draft on GitHub starts this workflow, so nothing reaches CurseForge
+# until the zip is on GitHub and the release has been looked over.
+#
+# A release made and published on GitHub in one go ("Draft a new release" with a new tag, then "Publish
+# release") is published before its zip is built. This workflow turns it back into a draft, the tag
+# build adds the zip to it, and it waits there to be published again.
+#
+# It can also be started by hand from the Actions tab with a tag, to upload a published release again.
+# build.yml starts it that way when a release was published while its zip was still building.
+
+name: Release
+
+on:
+  release:
+    types: [ published ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag of a published release, such as v0.4.0
+        required: true
+
+# One release at a time, so the same zip is never uploaded twice at once.
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  curseforge:
+    name: Upload to CurseForge
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+      CURSEFORGE_PROJECT_ID: '1725010'
+    steps:
+    - name: Download the pack zip
+      id: zip
+      run: |
+        if [[ ! "$TAG" =~ ^v[0-9] ]]; then
+          # The rolling dev-build pre-release, or a tag that isn't a version.
+          echo "::notice::$TAG is not a version tag, so nothing is uploaded."
+          exit 0
+        fi
+        release=$(gh release view "$TAG" --json isDraft,isPrerelease,assets)
+        if [[ $(jq -r .isDraft <<< "$release") == true ]]; then
+          echo "::error::$TAG is still a draft. Publish it on GitHub first."
+          exit 1
+        fi
+        if ! jq -e '.assets | any(.name | endswith(".zip"))' <<< "$release" > /dev/null; then
+          # Published on GitHub before the tag build finished. Hide it again until its zip is there.
+          gh release edit "$TAG" --draft=true > /dev/null
+          echo "::notice::$TAG has no zip yet, so it was turned back into a draft. The tag build adds the zip; publish it again then to upload it to CurseForge."
+          exit 0
+        fi
+        gh release download "$TAG" --pattern '*.zip' --dir dist
+        ls -l dist
+        echo "type=$(jq -r 'if .isPrerelease then "beta" else "release" end' <<< "$release")" >> "$GITHUB_OUTPUT"
+
+    # Hytale projects aren't supported by mc-publish, so this calls CurseForge's upload API directly.
+    # Hytale uploads go through legacy.curseforge.com with game version 14284. A release marked as a
+    # pre-release on GitHub goes up as a beta.
+    - name: Upload the release to CurseForge
+      if: steps.zip.outputs.type != ''
+      env:
+        RELEASE_TYPE: ${{ steps.zip.outputs.type }}
+      run: |
+        if [ -z "$CURSEFORGE_TOKEN" ]; then
+          echo "::warning::CURSEFORGE_TOKEN is not set, so the release was not uploaded to CurseForge."
+          exit 0
+        fi
+        file=$(ls dist/*.zip)
+        metadata=$(jq -n \
+          --arg name "More Dyes $TAG" \
+          --arg notes "See https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+          --arg type "$RELEASE_TYPE" \
+          '{displayName: $name, changelog: $notes, changelogType: "text", releaseType: $type, gameVersions: [14284]}')
+        curl -sS --fail-with-body \
+          -H "X-Api-Token: $CURSEFORGE_TOKEN" \
+          -F "metadata=$metadata" \
+          -F "file=@$file" \
+          "https://legacy.curseforge.com/api/projects/$CURSEFORGE_PROJECT_ID/upload-file"
